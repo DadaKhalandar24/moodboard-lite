@@ -1,5 +1,9 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const {
+  validateSignupInput,
+  isDuplicateAccountError,
+} = require('../utils/authValidation');
 
 const signToken = (id) => {
   return jwt.sign({ id }, process.env.JWT_SECRET, {
@@ -9,43 +13,54 @@ const signToken = (id) => {
 
 exports.signup = async (req, res) => {
   try {
-    const { username, email, password } = req.body;
+    const validation = validateSignupInput(req.body);
 
-    // Check if user exists
-    const existingUser = await User.findOne({
-      $or: [{ email }, { username }]
-    });
-
-    if (existingUser) {
+    if (!validation.valid) {
       return res.status(400).json({
-        message: 'User with this email or username already exists'
+        message: validation.message,
       });
     }
 
-    // Create new user
+    const { username, email, password } = validation.data;
+
+    const existingUser = await User.findOne({
+      $or: [{ email }, { username }],
+    });
+
+    if (existingUser) {
+      return res.status(409).json({
+        message: 'User with this email or username already exists',
+      });
+    }
+
     const newUser = await User.create({
       username,
       email,
-      password
+      password,
     });
 
-    // Generate token
     const token = signToken(newUser._id);
 
-    res.status(201).json({
+    return res.status(201).json({
       status: 'success',
       token,
       data: {
         user: {
           id: newUser._id,
           username: newUser.username,
-          email: newUser.email
-        }
-      }
+          email: newUser.email,
+        },
+      },
     });
   } catch (error) {
-    res.status(400).json({
-      message: error.message
+    if (isDuplicateAccountError(error)) {
+      return res.status(409).json({
+        message: 'User with this email or username already exists',
+      });
+    }
+
+    return res.status(400).json({
+      message: error.message,
     });
   }
 };
